@@ -2,7 +2,7 @@
 <html>
 <head>
   <meta charset="UTF-8">
-  <title>Discord History</title>
+  <title>Discord Archive</title>
   <style>
     body {
       font-family: sans-serif;
@@ -13,12 +13,47 @@
       flex-direction: column;
       height: 100vh;
     }
-    #status {
+    #login-screen {
+      margin: auto;
+      background: #2b2d31;
+      padding: 30px;
+      border-radius: 8px;
+      box-shadow: 0 4px 15px rgba(0,0,0,0.4);
+      text-align: center;
+      width: 300px;
+    }
+    #login-screen input {
+      width: 100%;
+      padding: 10px;
+      margin: 12px 0;
+      border-radius: 4px;
+      border: 1px solid #1e1f22;
+      background: #1e1f22;
+      color: white;
+      box-sizing: border-box;
+    }
+    button {
+      background: #5865f2;
+      color: white;
+      border: none;
+      padding: 8px 14px;
+      border-radius: 4px;
+      cursor: pointer;
+      font-weight: bold;
+    }
+    button:hover { background: #4752c4; }
+    #login-screen button { width: 100%; padding: 10px; }
+    #login-error { color: #ff6b6b; font-size: 0.85rem; margin-top: 8px; }
+    #app { display: none; flex-direction: column; height: 100vh; }
+    #topbar {
       background: #1e1f22;
       padding: 10px 20px;
       font-size: 0.85rem;
       color: #949ba4;
       border-bottom: 1px solid #26272d;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
     }
     #chat {
       flex: 1;
@@ -35,106 +70,146 @@
       line-height: 1.4;
       word-wrap: break-word;
     }
-    .author {
-      font-weight: bold;
-      color: #ffffff;
-      margin-right: 8px;
+    .msg img {
+      max-width: 350px;
+      max-height: 300px;
+      border-radius: 6px;
+      margin-top: 6px;
+      display: block;
     }
-    .time {
-      font-size: 0.75rem;
-      color: #949ba4;
-    }
+    .author { font-weight: bold; color: #ffffff; margin-right: 8px; }
+    .time { font-size: 0.75rem; color: #949ba4; }
   </style>
 </head>
 <body>
-  <div id="status">Starting...</div>
-  <div id="chat">Loading message history...</div>
+
+  <!-- Login Screen -->
+  <div id="login-screen">
+    <h3 style="margin-top:0; color:white;">Private Feed</h3>
+    <input type="password" id="pwd-input" placeholder="Enter password" onkeydown="if(event.key==='Enter') login()" />
+    <button onclick="login()">Unlock</button>
+    <div id="login-error"></div>
+  </div>
+
+  <!-- Main Chat App (Hidden until unlocked) -->
+  <div id="app">
+    <div id="topbar">
+      <span id="status">Loading...</span>
+      <div>
+        <button onclick="fetchMessages(true, false)">Sync Full History</button>
+        <button style="background:#4e5058; margin-left:6px;" onclick="logout()">Lock</button>
+      </div>
+    </div>
+    <div id="chat">Loading message history...</div>
+  </div>
 
   <script>
     const SUPABASE_URL = 'https://' + 'nvcwzembcpecovrkbkin.supabase.co';
     const SUPABASE_ANON_KEY = 'sb_publishable_oxEM-kQsnPwH4ySuBbleCw_MNU1L2gK';
+    let savedPassword = sessionStorage.getItem('site_pwd') || '';
 
-    const authHeaders = {
-      'apikey': SUPABASE_ANON_KEY,
-      'Authorization': `Bearer ${SUPABASE_ANON_KEY}`
-    };
+    function formatContent(text) {
+      if (!text) return '<em>[Empty message]</em>';
+      return text.split('\n').map(line => {
+        if (line.match(/^https?:\/\/.*\.(png|jpg|jpeg|gif|webp)(\?.*)?$/i)) {
+          return `<img src="${line}" alt="attachment" />`;
+        }
+        return line.replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      }).join('<br>');
+    }
 
     function formatMsg(m) {
       const date = m.created_at ? new Date(m.created_at).toLocaleString() : '';
       return `<div class="msg">
         <div><span class="author">${m.author}</span><span class="time">${date}</span></div>
-        <div>${m.content || '<em>[Attachment / Embed]</em>'}</div>
+        <div>${formatContent(m.content)}</div>
       </div>`;
     }
 
-    async function loadMessagesFromDB(scrollToBottom = true) {
-      const chat = document.getElementById('chat');
-      const res = await fetch(`${SUPABASE_URL}/rest/v1/discord_messages?select=*&order=created_at.asc`, {
-        headers: authHeaders
-      });
-
-      if (!res.ok) {
-        const errText = await res.text();
-        throw new Error(`DB HTTP ${res.status}: ${errText}`);
-      }
-
-      const messages = await res.json();
-      if (!messages.length) {
-        chat.innerHTML = '<p>No messages stored in Supabase yet.</p>';
-      } else {
-        const wasAtBottom = chat.scrollHeight - chat.scrollTop <= chat.clientHeight + 100;
-        chat.innerHTML = messages.map(formatMsg).join('');
-        if (scrollToBottom || wasAtBottom) {
-          chat.scrollTop = chat.scrollHeight;
-        }
-      }
-    }
-
-    async function init() {
+    async function fetchMessages(full = false, skipSync = false, isLoginAttempt = false) {
       const status = document.getElementById('status');
       const chat = document.getElementById('chat');
+      const errBox = document.getElementById('login-error');
 
-      // 1. Load any existing messages immediately
-      try {
-        status.textContent = 'Loading saved messages...';
-        await loadMessagesFromDB(true);
-      } catch (err) {
-        chat.innerHTML = `<p style="color:#ff6b6b;">Database Error: ${err.message}</p>`;
+      if (!isLoginAttempt) {
+        status.textContent = full ? 'Syncing full history (takes ~20s)...' : 'Checking for new messages...';
       }
 
-      // 2. Sync full message history from Discord
       try {
-        status.textContent = 'Syncing full history with Discord...';
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 45000);
-
-        const syncRes = await fetch(`${SUPABASE_URL}/functions/v1/sync-messages?full=true`, {
+        const res = await fetch(`${SUPABASE_URL}/functions/v1/sync-messages`, {
           method: 'POST',
-          headers: authHeaders,
-          signal: controller.signal
+          headers: {
+            'Content-Type': 'application/json',
+            'apikey': SUPABASE_ANON_KEY,
+            'Authorization': `Bearer ${SUPABASE_ANON_KEY}`
+          },
+          body: JSON.stringify({ password: savedPassword, full, skipSync })
         });
-        clearTimeout(timeout);
 
-        const syncText = await syncRes.text();
-        status.textContent = `Sync result (${syncRes.status}): ${syncText}`;
+        const data = await res.json();
 
-        await loadMessagesFromDB(true);
-      } catch (syncErr) {
-        status.textContent = `Sync error: ${syncErr.message}`;
+        if (res.status === 401) {
+          sessionStorage.removeItem('site_pwd');
+          document.getElementById('app').style.display = 'none';
+          document.getElementById('login-screen').style.display = 'block';
+          errBox.textContent = 'Incorrect password.';
+          return false;
+        }
+
+        if (!res.ok) {
+          status.textContent = `Error: ${JSON.stringify(data)}`;
+          return true;
+        }
+
+        const messages = data.messages || [];
+        const wasAtBottom = chat.scrollHeight - chat.scrollTop <= chat.clientHeight + 100;
+
+        chat.innerHTML = messages.length
+          ? messages.map(formatMsg).join('')
+          : '<p>No messages yet. Click "Sync Full History" at the top right.</p>';
+
+        if (full || skipSync || wasAtBottom) {
+          chat.scrollTop = chat.scrollHeight;
+        }
+
+        status.textContent = `Showing ${messages.length} messages`;
+        return true;
+      } catch (err) {
+        if (isLoginAttempt) errBox.textContent = `Connection error: ${err.message}`;
+        else status.textContent = `Sync notice: ${err.message}`;
+        return false;
       }
-
-      // 3. Auto-check for new messages every 5 seconds (lightweight sync)
-      setInterval(() => {
-        fetch(`${SUPABASE_URL}/functions/v1/sync-messages`, {
-          method: 'POST',
-          headers: authHeaders
-        })
-          .then(() => loadMessagesFromDB(false))
-          .catch(() => {});
-      }, 5000);
     }
 
-    init();
+    async function login() {
+      const input = document.getElementById('pwd-input');
+      const errBox = document.getElementById('login-error');
+      errBox.textContent = 'Checking...';
+      savedPassword = input.value;
+
+      // Load existing DB messages immediately upon login
+      const ok = await fetchMessages(false, true, true);
+      if (ok) {
+        sessionStorage.setItem('site_pwd', savedPassword);
+        document.getElementById('login-screen').style.display = 'none';
+        document.getElementById('app').style.display = 'flex';
+        // Sync latest Discord messages right after unlocking
+        await fetchMessages(false, false, false);
+        setInterval(() => {
+          if (sessionStorage.getItem('site_pwd')) fetchMessages(false, false, false);
+        }, 5000);
+      }
+    }
+
+    function logout() {
+      sessionStorage.removeItem('site_pwd');
+      location.reload();
+    }
+
+    if (savedPassword) {
+      document.getElementById('pwd-input').value = savedPassword;
+      login();
+    }
   </script>
 </body>
 </html>
