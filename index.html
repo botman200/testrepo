@@ -386,4 +386,474 @@
 
   <!-- Primordial Blocky Login Screen -->
   <div id="login-screen">
-    <input type="password" id="
+    <input type="password" id="pwd-input" placeholder="password" onkeydown="if(event.key==='Enter') login()" />
+    <button onclick="login()">enter</button>
+    <div id="login-error"></div>
+  </div>
+
+  <!-- Main Chat App -->
+  <div id="app">
+    <div id="topbar">
+      <span id="status">loading...</span>
+      <div id="topbar-actions">
+        <button class="icon-btn" id="search-toggle-btn" onclick="toggleSearchBar()" title="Search messages (Ctrl+F)">find</button>
+        <button onclick="syncAllHistory()">sync all</button>
+        <button class="secondary-btn" onclick="logout()">lock</button>
+      </div>
+    </div>
+
+    <!-- Ctrl+F Style Search Bar -->
+    <div id="search-bar">
+      <input type="text" id="search-input" placeholder="find in messages..." oninput="runSearch()" onkeydown="handleSearchKey(event)" />
+      <span id="search-count">0/0</span>
+      <button onclick="stepSearch(-1)" title="Previous match (Shift+Enter)">▲</button>
+      <button onclick="stepSearch(1)" title="Next match (Enter)">▼</button>
+      <button onclick="closeSearchBar()" title="Close (Esc)">✕</button>
+    </div>
+
+    <div id="chat">loading...</div>
+
+    <!-- Small Corner Icon for Saved Messages -->
+    <button id="corner-saved-btn" onclick="toggleSavedDrawer()" title="Saved messages">
+      ★
+      <span id="corner-badge">0</span>
+    </button>
+
+    <!-- Saved Messages Popup Drawer -->
+    <div id="saved-drawer">
+      <div id="saved-drawer-header">
+        <span>saved messages</span>
+        <button onclick="toggleSavedDrawer()" title="Close">✕</button>
+      </div>
+      <div id="saved-list"></div>
+    </div>
+  </div>
+
+  <script>
+    const SUPABASE_URL = 'https://' + 'nvcwzembcpecovrkbkin.supabase.co';
+    const SUPABASE_ANON_KEY = 'sb_publishable_oxEM-kQsnPwH4ySuBbleCw_MNU1L2gK';
+    const SAVED_STORAGE_KEY = 'archive_saved_messages_v1';
+
+    sessionStorage.removeItem('site_pwd');
+    let currentPassword = '';
+    let refreshTimer = null;
+    let lastCount = 0;
+    let allMessages = [];
+    let searchMatches = [];
+    let currentMatchIdx = -1;
+
+    // --- Saved Messages State ---
+    function loadSavedMessages() {
+      try {
+        return JSON.parse(localStorage.getItem(SAVED_STORAGE_KEY) || '[]');
+      } catch {
+        return [];
+      }
+    }
+
+    let savedMessages = loadSavedMessages();
+
+    function persistSavedMessages() {
+      localStorage.setItem(SAVED_STORAGE_KEY, JSON.stringify(savedMessages));
+      updateSavedUI();
+    }
+
+    function getMessageKey(m) {
+      if (m.id !== undefined && m.id !== null) return String(m.id);
+      return `${m.author || ''}|${m.created_at || ''}|${(m.content || '').slice(0, 80)}`;
+    }
+
+    function isMessageSaved(key) {
+      return savedMessages.some(item => item.key === key);
+    }
+
+    function toggleSaveMessage(key) {
+      const existingIdx = savedMessages.findIndex(item => item.key === key);
+      if (existingIdx !== -1) {
+        savedMessages.splice(existingIdx, 1);
+      } else {
+        const msg = allMessages.find(m => getMessageKey(m) === key);
+        if (!msg) return;
+        savedMessages.unshift({
+          key,
+          author: msg.author || 'unknown',
+          created_at: msg.created_at || '',
+          content: msg.content || ''
+        });
+      }
+      persistSavedMessages();
+
+      // Update button state in chat without re-rendering everything
+      const btn = document.querySelector(`.save-msg-btn[data-key="${CSS.escape(key)}"]`);
+      if (btn) {
+        const saved = isMessageSaved(key);
+        btn.classList.toggle('saved', saved);
+        btn.textContent = saved ? '★ saved' : '☆ save';
+      }
+    }
+
+    function removeSavedMessage(key) {
+      savedMessages = savedMessages.filter(item => item.key !== key);
+      persistSavedMessages();
+      const btn = document.querySelector(`.save-msg-btn[data-key="${CSS.escape(key)}"]`);
+      if (btn) {
+        btn.classList.remove('saved');
+        btn.textContent = '☆ save';
+      }
+    }
+
+    function jumpToMessage(key) {
+      const el = document.querySelector(`.msg[data-key="${CSS.escape(key)}"]`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.classList.remove('flash-highlight');
+        void el.offsetWidth;
+        el.classList.add('flash-highlight');
+        setTimeout(() => el.classList.remove('flash-highlight'), 1400);
+      }
+    }
+
+    function toggleSavedDrawer() {
+      const drawer = document.getElementById('saved-drawer');
+      drawer.classList.toggle('open');
+      if (drawer.classList.contains('open')) {
+        renderSavedList();
+      }
+    }
+
+    function updateSavedUI() {
+      const badge = document.getElementById('corner-badge');
+      if (savedMessages.length > 0) {
+        badge.style.display = 'block';
+        badge.textContent = savedMessages.length;
+      } else {
+        badge.style.display = 'none';
+      }
+      if (document.getElementById('saved-drawer').classList.contains('open')) {
+        renderSavedList();
+      }
+    }
+
+    function renderSavedList() {
+      const list = document.getElementById('saved-list');
+      if (!savedMessages.length) {
+        list.innerHTML = `<div id="saved-empty">no saved messages yet.<br>hover a message and click "save".</div>`;
+        return;
+      }
+
+      list.innerHTML = savedMessages.map(item => {
+        const date = item.created_at ? new Date(item.created_at).toLocaleString() : '';
+        const safeKey = item.key.replace(/"/g, '&quot;');
+        return `<div class="saved-item">
+          <div class="saved-item-top">
+            <div>
+              <span class="author">${escapeHtml(item.author)}</span>
+              <span class="time">${escapeHtml(date)}</span>
+            </div>
+            <div class="saved-item-actions">
+              <button onclick="jumpToMessage('${safeKey.replace(/'/g, "\\'")}')">jump</button>
+              <button onclick="removeSavedMessage('${safeKey.replace(/'/g, "\\'")}')">✕</button>
+            </div>
+          </div>
+          <div class="saved-item-body">${formatContent(item.content)}</div>
+        </div>`;
+      }).join('');
+    }
+
+    // --- Formatting & Highlighting Helpers ---
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function escapeRegExp(str) {
+      return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    }
+
+    function highlightText(escapedText, query) {
+      if (!query) return escapedText;
+      const regex = new RegExp(`(${escapeRegExp(escapeHtml(query))})`, 'gi');
+      return escapedText.replace(regex, '<mark class="search-hit">$1</mark>');
+    }
+
+    function scrollToBottom() {
+      const chat = document.getElementById('chat');
+      chat.scrollTop = chat.scrollHeight;
+      requestAnimationFrame(() => {
+        chat.scrollTop = chat.scrollHeight;
+      });
+    }
+
+    function formatContent(text, query = '') {
+      if (!text) return '<em>[empty]</em>';
+      return text.split('\n').map(line => {
+        if (line.match(/^https?:\/\/.*\.(png|jpg|jpeg|gif|webp)(\?.*)?$/i)) {
+          return `<img src="${escapeHtml(line)}" alt="attachment" onload="if(window.stickBottom) scrollToBottom()" />`;
+        }
+        const escaped = escapeHtml(line);
+        return query ? highlightText(escaped, query) : escaped;
+      }).join('<br>');
+    }
+
+    function formatMsg(m, query = '') {
+      const date = m.created_at ? new Date(m.created_at).toLocaleString() : '';
+      const key = getMessageKey(m);
+      const saved = isMessageSaved(key);
+      const safeAttrKey = escapeHtml(key);
+      const safeJsKey = key.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+      const authorHtml = query ? highlightText(escapeHtml(m.author || ''), query) : escapeHtml(m.author || '');
+
+      return `<div class="msg" data-key="${safeAttrKey}">
+        <div class="msg-header">
+          <div><span class="author">${authorHtml}</span><span class="time">${escapeHtml(date)}</span></div>
+          <button class="save-msg-btn ${saved ? 'saved' : ''}" data-key="${safeAttrKey}" onclick="toggleSaveMessage('${safeJsKey}')">${saved ? '★ saved' : '☆ save'}</button>
+        </div>
+        <div>${formatContent(m.content, query)}</div>
+      </div>`;
+    }
+
+    function renderChatMessages(preserveScroll = false) {
+      const chat = document.getElementById('chat');
+      const query = document.getElementById('search-input').value.trim();
+      const prevScrollTop = chat.scrollTop;
+
+      chat.innerHTML = allMessages.length
+        ? allMessages.map(m => formatMsg(m, query)).join('')
+        : '<p>no messages yet.</p>';
+
+      if (preserveScroll) {
+        chat.scrollTop = prevScrollTop;
+      }
+
+      if (query) {
+        collectSearchMatches(false);
+      } else {
+        searchMatches = [];
+        currentMatchIdx = -1;
+        document.getElementById('search-count').textContent = '0/0';
+      }
+    }
+
+    // --- Ctrl+F Search Logic ---
+    function openSearchBar() {
+      const bar = document.getElementById('search-bar');
+      const input = document.getElementById('search-input');
+      const toggleBtn = document.getElementById('search-toggle-btn');
+      bar.classList.add('open');
+      toggleBtn.classList.add('active');
+      input.focus();
+      input.select();
+      if (input.value.trim()) {
+        runSearch();
+      }
+    }
+
+    function closeSearchBar() {
+      const bar = document.getElementById('search-bar');
+      const input = document.getElementById('search-input');
+      const toggleBtn = document.getElementById('search-toggle-btn');
+      bar.classList.remove('open');
+      toggleBtn.classList.remove('active');
+      if (input.value) {
+        input.value = '';
+        renderChatMessages(true);
+      }
+    }
+
+    function toggleSearchBar() {
+      const bar = document.getElementById('search-bar');
+      if (bar.classList.contains('open')) {
+        closeSearchBar();
+      } else {
+        openSearchBar();
+      }
+    }
+
+    function runSearch() {
+      renderChatMessages(true);
+      collectSearchMatches(true);
+    }
+
+    function collectSearchMatches(jumpToFirst = true) {
+      const countEl = document.getElementById('search-count');
+      searchMatches = Array.from(document.querySelectorAll('#chat mark.search-hit'));
+
+      if (!searchMatches.length) {
+        currentMatchIdx = -1;
+        countEl.textContent = '0/0';
+        return;
+      }
+
+      if (jumpToFirst || currentMatchIdx < 0 || currentMatchIdx >= searchMatches.length) {
+        // Start from the bottom-most (most recent) match first, like chat search
+        currentMatchIdx = searchMatches.length - 1;
+      }
+      activateMatch(currentMatchIdx, jumpToFirst);
+    }
+
+    function activateMatch(idx, scroll = true) {
+      const countEl = document.getElementById('search-count');
+      searchMatches.forEach(el => el.classList.remove('current-hit'));
+
+      if (!searchMatches.length) {
+        countEl.textContent = '0/0';
+        return;
+      }
+
+      currentMatchIdx = (idx + searchMatches.length) % searchMatches.length;
+      const target = searchMatches[currentMatchIdx];
+      target.classList.add('current-hit');
+      countEl.textContent = `${currentMatchIdx + 1}/${searchMatches.length}`;
+
+      if (scroll) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }
+
+    function stepSearch(delta) {
+      if (!searchMatches.length) return;
+      activateMatch(currentMatchIdx + delta, true);
+    }
+
+    function handleSearchKey(e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        stepSearch(e.shiftKey ? -1 : 1);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        closeSearchBar();
+      }
+    }
+
+    // Intercept Ctrl+F / Cmd+F when logged in
+    window.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+        const appVisible = document.getElementById('app').style.display === 'flex';
+        if (appVisible) {
+          e.preventDefault();
+          openSearchBar();
+        }
+      } else if (e.key === 'Escape') {
+        if (document.getElementById('search-bar').classList.contains('open')) {
+          closeSearchBar();
+        } else if (document.getElementById('saved-drawer').classList.contains('open')) {
+          toggleSavedDrawer();
+        }
+      }
+    });
+
+    // --- Backend Sync & Auth ---
+    async function fetchMessages(full = false, skipSync = false, isLoginAttempt = false) {
+      const status = document.getElementById('status');
+      const chat = document.getElementById('chat');
+      const errBox = document.getElementById('login-error');
+
+      if (!isLoginAttempt && full) {
+        status.textContent = 'syncing older history...';
+      }
+
+      try {
+        const res = await fetch(`${SUPABASE_URL}/functions/v1/sync-messages`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'apikey': SUPABASE_ANON_KEY,
+            'Authorization': `Bearer ${SUPABASE_ANON_KEY}`
+          },
+          body: JSON.stringify({ password: currentPassword, full, skipSync })
+        });
+
+        const data = await res.json();
+
+        if (res.status === 401) {
+          currentPassword = '';
+          if (refreshTimer) clearInterval(refreshTimer);
+          document.getElementById('app').style.display = 'none';
+          document.getElementById('login-screen').style.display = 'block';
+          errBox.textContent = 'wrong password';
+          return null;
+        }
+
+        if (!res.ok) {
+          status.textContent = `error: ${JSON.stringify(data)}`;
+          return null;
+        }
+
+        const messages = data.messages || [];
+        const wasAtBottom = chat.scrollHeight - chat.scrollTop <= chat.clientHeight + 120;
+
+        if (messages.length !== lastCount || isLoginAttempt || full) {
+          allMessages = messages;
+          const activeSearch = document.getElementById('search-input').value.trim().length > 0;
+          window.stickBottom = !activeSearch && (isLoginAttempt || full || wasAtBottom);
+
+          renderChatMessages(activeSearch);
+          lastCount = messages.length;
+
+          if (window.stickBottom) {
+            scrollToBottom();
+            setTimeout(scrollToBottom, 150);
+          }
+        }
+
+        status.textContent = `${messages.length} messages`;
+        return messages;
+      } catch (err) {
+        if (isLoginAttempt) errBox.textContent = `error: ${err.message}`;
+        else status.textContent = `sync notice: ${err.message}`;
+        return null;
+      }
+    }
+
+    async function syncAllHistory() {
+      const status = document.getElementById('status');
+      let prevTotal = lastCount;
+      while (true) {
+        const msgs = await fetchMessages(true, false, false);
+        if (!msgs || msgs.length <= prevTotal) break;
+        prevTotal = msgs.length;
+        status.textContent = `synced ${prevTotal} messages, checking for older...`;
+      }
+      status.textContent = `${lastCount} messages (all synced)`;
+      if (!document.getElementById('search-input').value.trim()) {
+        scrollToBottom();
+      }
+    }
+
+    async function login() {
+      const input = document.getElementById('pwd-input');
+      const errBox = document.getElementById('login-error');
+      errBox.textContent = '...';
+      currentPassword = input.value;
+      lastCount = 0;
+
+      const existing = await fetchMessages(false, true, true);
+      if (existing !== null) {
+        input.value = '';
+        document.getElementById('login-screen').style.display = 'none';
+        document.getElementById('app').style.display = 'flex';
+        updateSavedUI();
+        scrollToBottom();
+
+        await fetchMessages(false, false, false);
+        if (lastCount <= 100) {
+          await syncAllHistory();
+        }
+
+        if (refreshTimer) clearInterval(refreshTimer);
+        refreshTimer = setInterval(() => {
+          if (currentPassword) fetchMessages(false, false, false);
+        }, 5000);
+      }
+    }
+
+    function logout() {
+      currentPassword = '';
+      location.reload();
+    }
+  </script>
+</body>
+</html>
