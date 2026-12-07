@@ -136,7 +136,11 @@
   <script>
     const SUPABASE_URL = 'https://' + 'nvcwzembcpecovrkbkin.supabase.co';
     const SUPABASE_ANON_KEY = 'sb_publishable_oxEM-kQsnPwH4ySuBbleCw_MNU1L2gK';
-    let savedPassword = sessionStorage.getItem('site_pwd') || '';
+
+    // Clear any previously stored session and keep password only in memory until refresh
+    sessionStorage.removeItem('site_pwd');
+    let currentPassword = '';
+    let refreshTimer = null;
 
     function formatContent(text) {
       if (!text) return '<em>[empty]</em>';
@@ -173,13 +177,14 @@
             'apikey': SUPABASE_ANON_KEY,
             'Authorization': `Bearer ${SUPABASE_ANON_KEY}`
           },
-          body: JSON.stringify({ password: savedPassword, full, skipSync })
+          body: JSON.stringify({ password: currentPassword, full, skipSync })
         });
 
         const data = await res.json();
 
         if (res.status === 401) {
-          sessionStorage.removeItem('site_pwd');
+          currentPassword = '';
+          if (refreshTimer) clearInterval(refreshTimer);
           document.getElementById('app').style.display = 'none';
           document.getElementById('login-screen').style.display = 'block';
           errBox.textContent = 'wrong password';
@@ -215,34 +220,27 @@
       const input = document.getElementById('pwd-input');
       const errBox = document.getElementById('login-error');
       errBox.textContent = '...';
-      savedPassword = input.value;
+      currentPassword = input.value;
 
-      // 1. Check password & load existing DB messages immediately
       const existing = await fetchMessages(false, true, true);
       if (existing !== null) {
-        sessionStorage.setItem('site_pwd', savedPassword);
+        input.value = ''; // Wipe input field after unlocking
         document.getElementById('login-screen').style.display = 'none';
         document.getElementById('app').style.display = 'flex';
 
-        // 2. If 100 or fewer messages are stored, pull full history automatically
         const needFullHistory = existing.length <= 100;
         await fetchMessages(needFullHistory, false, false);
 
-        // 3. Auto-check for new messages every 5 seconds
-        setInterval(() => {
-          if (sessionStorage.getItem('site_pwd')) fetchMessages(false, false, false);
+        if (refreshTimer) clearInterval(refreshTimer);
+        refreshTimer = setInterval(() => {
+          if (currentPassword) fetchMessages(false, false, false);
         }, 5000);
       }
     }
 
     function logout() {
-      sessionStorage.removeItem('site_pwd');
+      currentPassword = '';
       location.reload();
-    }
-
-    if (savedPassword) {
-      document.getElementById('pwd-input').value = savedPassword;
-      login();
     }
   </script>
 </body>
