@@ -1,18 +1,50 @@
 <!DOCTYPE html>
 <html>
+<head>
+  <meta charset="UTF-8">
+  <title>Discord Feed</title>
+  <script src="https://unpkg.com"></script>
+</head>
 <body>
-  <h2>Discord Feed</h2>
-  <div id="chat"></div>
+  <div id="chat">Loading messages...</div>
 
   <script>
-    fetch('./messages.json')
-      .then(res => res.json())
-      .then(messages => {
-        const chat = document.getElementById('chat');
-        chat.innerHTML = messages.map(m => 
-          `<p><strong>${m.author}:</strong> ${m.content}</p>`
-        ).join('');
+    const SUPABASE_URL = 'https://supabase.co';
+    const SUPABASE_ANON_KEY = 'sb_publishable_oxEM-kQsnPwH4ySuBbleCw_MNU1L2gK';
+    const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    async function init() {
+      // 1. Trigger Edge Function to sync latest Discord messages
+      await fetch(`${SUPABASE_URL}/functions/v1/sync-discord`, {
+        headers: { Authorization: `Bearer ${SUPABASE_ANON_KEY}` }
       });
+
+      // 2. Load messages from Supabase
+      const { data, error } = await sb
+        .from('discord_messages')
+        .select('*')
+        .order('created_at', { ascending: true });
+
+      const chat = document.getElementById('chat');
+      if (error) {
+        chat.innerHTML = `<p style="color:red;">Error: ${error.message}</p>`;
+        return;
+      }
+
+      chat.innerHTML = (data || []).length
+        ? data.map(m => `<p><strong>${m.author}:</strong> ${m.content}</p>`).join('')
+        : '<p>No messages found yet.</p>';
+
+      // 3. Listen for new messages in real time
+      sb.channel('public:discord_messages')
+        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'discord_messages' }, payload => {
+          const m = payload.new;
+          chat.innerHTML += `<p><strong>${m.author}:</strong> ${m.content}</p>`;
+        })
+        .subscribe();
+    }
+
+    init();
   </script>
 </body>
 </html>
