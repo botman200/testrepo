@@ -13,6 +13,12 @@
       flex-direction: column;
       height: 100vh;
     }
+    #status {
+      background: #1e1f22;
+      padding: 8px 20px;
+      font-size: 0.85rem;
+      color: #949ba4;
+    }
     #chat {
       flex: 1;
       overflow-y: auto;
@@ -77,19 +83,24 @@
       const SUPABASE_ANON_KEY = 'sb_publishable_oxEM-kQsnPwH4ySuBbleCw_MNU1L2gK';
       const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
       const chat = document.getElementById('chat');
+      const status = document.getElementById('status');
 
+      // 1. Trigger sync-messages Edge Function
       try {
-        // 1. Sync latest history from Discord
-        const syncRes = await fetch(`${SUPABASE_URL}/functions/v1/sync-discord`, {
-          headers: { Authorization: `Bearer ${SUPABASE_ANON_KEY}` }
-        });
+        const syncRes = await fetch(`${SUPABASE_URL}/functions/v1/sync-messages`, { method: 'POST' });
         const syncData = await syncRes.json();
+        status.textContent = syncData.error
+          ? `Discord Sync Error: ${JSON.stringify(syncData.error)}`
+          : `Synced ${syncData.updated ?? 0} messages from Discord.`;
+      } catch (syncErr) {
+        status.textContent = `Sync warning: ${syncErr.message} (Check JWT Verification setting in Supabase)`;
+      }
 
-        // 2. Load entire stored history from Supabase
+      // 2. Load entire stored history from Supabase
+      try {
         const messages = await fetchAllFromSupabase(sb);
-
         if (!messages.length) {
-          chat.innerHTML = `<p>No messages found yet. (Sync response: ${JSON.stringify(syncData)})</p>`;
+          chat.innerHTML = `<p>No messages stored in Supabase yet.</p>`;
         } else {
           chat.innerHTML = messages.map(formatMsg).join('');
           chat.scrollTop = chat.scrollHeight;
@@ -103,12 +114,13 @@
           })
           .subscribe();
       } catch (err) {
-        chat.innerHTML = `<p style="color:#ff6b6b;">Error: ${err.message}</p>`;
+        chat.innerHTML = `<p style="color:#ff6b6b;">Database Error: ${err.message}</p>`;
       }
     }
   </script>
 </head>
 <body>
+  <div id="status">Syncing with Discord...</div>
   <div id="chat">Loading message history...</div>
 </body>
 </html>
