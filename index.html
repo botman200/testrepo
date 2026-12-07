@@ -204,11 +204,9 @@
           return null;
         }
 
-        // Ensure strict chronological sort (oldest top -> newest bottom)
-        const messages = (data.messages || []).sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+        const messages = data.messages || [];
         const wasAtBottom = chat.scrollHeight - chat.scrollTop <= chat.clientHeight + 120;
 
-        // Only re-render HTML if the message count changed or this is initial load
         if (messages.length !== lastCount || isLoginAttempt || full) {
           window.stickBottom = isLoginAttempt || full || wasAtBottom;
           chat.innerHTML = messages.length
@@ -231,7 +229,6 @@
       }
     }
 
-    // Repeatedly pulls older chunks until no more older messages exist in Discord
     async function syncAllHistory() {
       const status = document.getElementById('status');
       let prevTotal = lastCount;
@@ -259,7 +256,6 @@
         document.getElementById('app').style.display = 'flex';
         scrollToBottom();
 
-        // Grab latest messages right away; if <= 100 stored, automatically pull full history
         await fetchMessages(false, false, false);
         if (lastCount <= 100) {
           await syncAllHistory();
