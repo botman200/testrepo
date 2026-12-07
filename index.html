@@ -54,6 +54,11 @@
     const SUPABASE_URL = 'https://' + 'nvcwzembcpecovrkbkin.supabase.co';
     const SUPABASE_ANON_KEY = 'sb_publishable_oxEM-kQsnPwH4ySuBbleCw_MNU1L2gK';
 
+    const authHeaders = {
+      'apikey': SUPABASE_ANON_KEY,
+      'Authorization': `Bearer ${SUPABASE_ANON_KEY}`
+    };
+
     function formatMsg(m) {
       const date = m.created_at ? new Date(m.created_at).toLocaleString() : '';
       return `<div class="msg">
@@ -65,10 +70,7 @@
     async function loadMessagesFromDB() {
       const chat = document.getElementById('chat');
       const res = await fetch(`${SUPABASE_URL}/rest/v1/discord_messages?select=*&order=created_at.asc`, {
-        headers: {
-          'apikey': SUPABASE_ANON_KEY,
-          'Authorization': `Bearer ${SUPABASE_ANON_KEY}`
-        }
+        headers: authHeaders
       });
 
       if (!res.ok) {
@@ -97,7 +99,7 @@
         chat.innerHTML = `<p style="color:#ff6b6b;">Database Error: ${err.message}</p>`;
       }
 
-      // 2. Sync new messages from Discord (with a 15-second timeout)
+      // 2. Sync new messages from Discord
       try {
         status.textContent = 'Syncing with Discord...';
         const controller = new AbortController();
@@ -105,6 +107,7 @@
 
         const syncRes = await fetch(`${SUPABASE_URL}/functions/v1/sync-messages`, {
           method: 'POST',
+          headers: authHeaders,
           signal: controller.signal
         });
         clearTimeout(timeout);
@@ -115,12 +118,15 @@
         // Reload messages after sync finishes
         await loadMessagesFromDB();
       } catch (syncErr) {
-        status.textContent = `Sync error: ${syncErr.message} (Make sure JWT Verification is OFF on sync-messages)`;
+        status.textContent = `Sync error: ${syncErr.message}`;
       }
 
       // 3. Auto-check for new messages every 5 seconds while page is open
       setInterval(() => {
-        fetch(`${SUPABASE_URL}/functions/v1/sync-messages`, { method: 'POST' })
+        fetch(`${SUPABASE_URL}/functions/v1/sync-messages`, {
+          method: 'POST',
+          headers: authHeaders
+        })
           .then(() => loadMessagesFromDB())
           .catch(() => {});
       }, 5000);
