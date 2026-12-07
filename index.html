@@ -67,7 +67,7 @@
       </div>`;
     }
 
-    async function loadMessagesFromDB() {
+    async function loadMessagesFromDB(scrollToBottom = true) {
       const chat = document.getElementById('chat');
       const res = await fetch(`${SUPABASE_URL}/rest/v1/discord_messages?select=*&order=created_at.asc`, {
         headers: authHeaders
@@ -82,8 +82,11 @@
       if (!messages.length) {
         chat.innerHTML = '<p>No messages stored in Supabase yet.</p>';
       } else {
+        const wasAtBottom = chat.scrollHeight - chat.scrollTop <= chat.clientHeight + 100;
         chat.innerHTML = messages.map(formatMsg).join('');
-        chat.scrollTop = chat.scrollHeight;
+        if (scrollToBottom || wasAtBottom) {
+          chat.scrollTop = chat.scrollHeight;
+        }
       }
     }
 
@@ -91,21 +94,21 @@
       const status = document.getElementById('status');
       const chat = document.getElementById('chat');
 
-      // 1. Load any existing messages from Supabase immediately first
+      // 1. Load any existing messages immediately
       try {
         status.textContent = 'Loading saved messages...';
-        await loadMessagesFromDB();
+        await loadMessagesFromDB(true);
       } catch (err) {
         chat.innerHTML = `<p style="color:#ff6b6b;">Database Error: ${err.message}</p>`;
       }
 
-      // 2. Sync new messages from Discord
+      // 2. Sync full message history from Discord
       try {
-        status.textContent = 'Syncing with Discord...';
+        status.textContent = 'Syncing full history with Discord...';
         const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 15000);
+        const timeout = setTimeout(() => controller.abort(), 45000);
 
-        const syncRes = await fetch(`${SUPABASE_URL}/functions/v1/sync-messages`, {
+        const syncRes = await fetch(`${SUPABASE_URL}/functions/v1/sync-messages?full=true`, {
           method: 'POST',
           headers: authHeaders,
           signal: controller.signal
@@ -115,19 +118,18 @@
         const syncText = await syncRes.text();
         status.textContent = `Sync result (${syncRes.status}): ${syncText}`;
 
-        // Reload messages after sync finishes
-        await loadMessagesFromDB();
+        await loadMessagesFromDB(true);
       } catch (syncErr) {
         status.textContent = `Sync error: ${syncErr.message}`;
       }
 
-      // 3. Auto-check for new messages every 5 seconds while page is open
+      // 3. Auto-check for new messages every 5 seconds (lightweight sync)
       setInterval(() => {
         fetch(`${SUPABASE_URL}/functions/v1/sync-messages`, {
           method: 'POST',
           headers: authHeaders
         })
-          .then(() => loadMessagesFromDB())
+          .then(() => loadMessagesFromDB(false))
           .catch(() => {});
       }, 5000);
     }
