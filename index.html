@@ -2,49 +2,70 @@
 <html>
 <head>
   <meta charset="UTF-8">
-  <title>Discord Archive</title>
+  <title>Archive</title>
   <style>
     body {
-      font-family: sans-serif;
-      background: #313338;
+      font-family: monospace;
+      background: #000000;
       color: #dbdee1;
       margin: 0;
       display: flex;
       flex-direction: column;
       height: 100vh;
     }
+    /* Primordial blocky login screen */
     #login-screen {
       margin: auto;
-      background: #2b2d31;
-      padding: 30px;
-      border-radius: 8px;
-      box-shadow: 0 4px 15px rgba(0,0,0,0.4);
-      text-align: center;
-      width: 300px;
+      background: #000000;
+      border: 2px solid #ffffff;
+      padding: 24px;
+      width: 260px;
+      box-sizing: border-box;
     }
     #login-screen input {
       width: 100%;
       padding: 10px;
-      margin: 12px 0;
-      border-radius: 4px;
-      border: 1px solid #1e1f22;
-      background: #1e1f22;
-      color: white;
+      margin-bottom: 12px;
+      border: 2px solid #ffffff;
+      border-radius: 0;
+      background: #000000;
+      color: #ffffff;
+      font-family: monospace;
+      font-size: 14px;
       box-sizing: border-box;
+      outline: none;
     }
-    button {
-      background: #5865f2;
-      color: white;
-      border: none;
-      padding: 8px 14px;
-      border-radius: 4px;
-      cursor: pointer;
+    #login-screen button {
+      width: 100%;
+      padding: 10px;
+      background: #ffffff;
+      color: #000000;
+      border: 2px solid #ffffff;
+      border-radius: 0;
+      font-family: monospace;
+      font-size: 14px;
       font-weight: bold;
+      text-transform: lowercase;
+      cursor: pointer;
     }
-    button:hover { background: #4752c4; }
-    #login-screen button { width: 100%; padding: 10px; }
-    #login-error { color: #ff6b6b; font-size: 0.85rem; margin-top: 8px; }
-    #app { display: none; flex-direction: column; height: 100vh; }
+    #login-screen button:hover {
+      background: #000000;
+      color: #ffffff;
+    }
+    #login-error {
+      color: #ff4444;
+      font-size: 12px;
+      margin-top: 10px;
+      min-height: 14px;
+    }
+    /* Chat view */
+    #app {
+      display: none;
+      flex-direction: column;
+      height: 100vh;
+      font-family: sans-serif;
+      background: #313338;
+    }
     #topbar {
       background: #1e1f22;
       padding: 10px 20px;
@@ -55,6 +76,17 @@
       justify-content: space-between;
       align-items: center;
     }
+    #topbar button {
+      background: #5865f2;
+      color: white;
+      border: none;
+      padding: 6px 12px;
+      border-radius: 0;
+      cursor: pointer;
+      font-family: monospace;
+      font-weight: bold;
+    }
+    #topbar button:hover { background: #4752c4; }
     #chat {
       flex: 1;
       overflow-y: auto;
@@ -66,14 +98,13 @@
     .msg {
       background: #2b2d31;
       padding: 10px 14px;
-      border-radius: 8px;
+      border-radius: 4px;
       line-height: 1.4;
       word-wrap: break-word;
     }
     .msg img {
       max-width: 350px;
       max-height: 300px;
-      border-radius: 6px;
       margin-top: 6px;
       display: block;
     }
@@ -83,24 +114,23 @@
 </head>
 <body>
 
-  <!-- Login Screen -->
+  <!-- Primordial Blocky Login Screen -->
   <div id="login-screen">
-    <h3 style="margin-top:0; color:white;">Private Feed</h3>
-    <input type="password" id="pwd-input" placeholder="Enter password" onkeydown="if(event.key==='Enter') login()" />
-    <button onclick="login()">Unlock</button>
+    <input type="password" id="pwd-input" placeholder="password" onkeydown="if(event.key==='Enter') login()" />
+    <button onclick="login()">enter</button>
     <div id="login-error"></div>
   </div>
 
-  <!-- Main Chat App (Hidden until unlocked) -->
+  <!-- Main Chat App -->
   <div id="app">
     <div id="topbar">
-      <span id="status">Loading...</span>
+      <span id="status">loading...</span>
       <div>
-        <button onclick="fetchMessages(true, false)">Sync Full History</button>
-        <button style="background:#4e5058; margin-left:6px;" onclick="logout()">Lock</button>
+        <button onclick="fetchMessages(true, false)">sync all</button>
+        <button style="background:#4e5058; margin-left:6px;" onclick="logout()">lock</button>
       </div>
     </div>
-    <div id="chat">Loading message history...</div>
+    <div id="chat">loading...</div>
   </div>
 
   <script>
@@ -109,7 +139,7 @@
     let savedPassword = sessionStorage.getItem('site_pwd') || '';
 
     function formatContent(text) {
-      if (!text) return '<em>[Empty message]</em>';
+      if (!text) return '<em>[empty]</em>';
       return text.split('\n').map(line => {
         if (line.match(/^https?:\/\/.*\.(png|jpg|jpeg|gif|webp)(\?.*)?$/i)) {
           return `<img src="${line}" alt="attachment" />`;
@@ -132,7 +162,7 @@
       const errBox = document.getElementById('login-error');
 
       if (!isLoginAttempt) {
-        status.textContent = full ? 'Syncing full history (takes ~20s)...' : 'Checking for new messages...';
+        status.textContent = full ? 'syncing full history (~20s)...' : 'syncing...';
       }
 
       try {
@@ -152,13 +182,13 @@
           sessionStorage.removeItem('site_pwd');
           document.getElementById('app').style.display = 'none';
           document.getElementById('login-screen').style.display = 'block';
-          errBox.textContent = 'Incorrect password.';
-          return false;
+          errBox.textContent = 'wrong password';
+          return null;
         }
 
         if (!res.ok) {
-          status.textContent = `Error: ${JSON.stringify(data)}`;
-          return true;
+          status.textContent = `error: ${JSON.stringify(data)}`;
+          return [];
         }
 
         const messages = data.messages || [];
@@ -166,35 +196,39 @@
 
         chat.innerHTML = messages.length
           ? messages.map(formatMsg).join('')
-          : '<p>No messages yet. Click "Sync Full History" at the top right.</p>';
+          : '<p>no messages yet.</p>';
 
         if (full || skipSync || wasAtBottom) {
           chat.scrollTop = chat.scrollHeight;
         }
 
-        status.textContent = `Showing ${messages.length} messages`;
-        return true;
+        status.textContent = `${messages.length} messages`;
+        return messages;
       } catch (err) {
-        if (isLoginAttempt) errBox.textContent = `Connection error: ${err.message}`;
-        else status.textContent = `Sync notice: ${err.message}`;
-        return false;
+        if (isLoginAttempt) errBox.textContent = `error: ${err.message}`;
+        else status.textContent = `sync notice: ${err.message}`;
+        return null;
       }
     }
 
     async function login() {
       const input = document.getElementById('pwd-input');
       const errBox = document.getElementById('login-error');
-      errBox.textContent = 'Checking...';
+      errBox.textContent = '...';
       savedPassword = input.value;
 
-      // Load existing DB messages immediately upon login
-      const ok = await fetchMessages(false, true, true);
-      if (ok) {
+      // 1. Check password & load existing DB messages immediately
+      const existing = await fetchMessages(false, true, true);
+      if (existing !== null) {
         sessionStorage.setItem('site_pwd', savedPassword);
         document.getElementById('login-screen').style.display = 'none';
         document.getElementById('app').style.display = 'flex';
-        // Sync latest Discord messages right after unlocking
-        await fetchMessages(false, false, false);
+
+        // 2. If 100 or fewer messages are stored, pull full history automatically
+        const needFullHistory = existing.length <= 100;
+        await fetchMessages(needFullHistory, false, false);
+
+        // 3. Auto-check for new messages every 5 seconds
         setInterval(() => {
           if (sessionStorage.getItem('site_pwd')) fetchMessages(false, false, false);
         }, 5000);
