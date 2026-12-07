@@ -3,21 +3,24 @@
 <head>
   <meta charset="UTF-8">
   <title>Discord Feed</title>
-  <script src="https://unpkg.com"></script>
-</head>
-<body>
-  <div id="chat">Loading messages...</div>
-
   <script>
-    const SUPABASE_URL = 'https://supabase.co';
-    const SUPABASE_ANON_KEY = 'sb_publishable_oxEM-kQsnPwH4ySuBbleCw_MNU1L2gK';
-    const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+    // Loads the full Supabase script without URL truncation
+    const s = document.createElement('script');
+    s.src = 'https://' + 'cdn.jsdelivr.net/npm/@supabase/supabase-js@2';
+    s.onload = init;
+    document.head.appendChild(s);
 
     async function init() {
+      const SUPABASE_URL = 'https://' + 'nvcwzembcpecovrkbkin.supabase.co';
+      const SUPABASE_ANON_KEY = 'sb_publishable_oxEM-kQsnPwH4ySuBbleCw_MNU1L2gK';
+      const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
       // 1. Trigger Edge Function to sync latest Discord messages
-      await fetch(`${SUPABASE_URL}/functions/v1/sync-discord`, {
+      const syncRes = await fetch(`${SUPABASE_URL}/functions/v1/sync-discord`, {
         headers: { Authorization: `Bearer ${SUPABASE_ANON_KEY}` }
       });
+      const syncData = await syncRes.json();
+      console.log('Sync result:', syncData);
 
       // 2. Load messages from Supabase
       const { data, error } = await sb
@@ -27,13 +30,13 @@
 
       const chat = document.getElementById('chat');
       if (error) {
-        chat.innerHTML = `<p style="color:red;">Error: ${error.message}</p>`;
+        chat.innerHTML = `<p style="color:red;">Supabase Error: ${error.message}</p>`;
         return;
       }
 
       chat.innerHTML = (data || []).length
         ? data.map(m => `<p><strong>${m.author}:</strong> ${m.content}</p>`).join('')
-        : '<p>No messages found yet.</p>';
+        : `<p>No messages found yet. (Sync response: ${JSON.stringify(syncData)})</p>`;
 
       // 3. Listen for new messages in real time
       sb.channel('public:discord_messages')
@@ -43,8 +46,9 @@
         })
         .subscribe();
     }
-
-    init();
   </script>
+</head>
+<body>
+  <div id="chat">Loading messages...</div>
 </body>
 </html>
