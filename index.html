@@ -126,7 +126,7 @@
     <div id="topbar">
       <span id="status">loading...</span>
       <div>
-        <button onclick="fetchMessages(true, false)">sync all</button>
+        <button onclick="syncAllHistory()">sync all</button>
         <button style="background:#4e5058; margin-left:6px;" onclick="logout()">lock</button>
       </div>
     </div>
@@ -137,16 +137,24 @@
     const SUPABASE_URL = 'https://' + 'nvcwzembcpecovrkbkin.supabase.co';
     const SUPABASE_ANON_KEY = 'sb_publishable_oxEM-kQsnPwH4ySuBbleCw_MNU1L2gK';
 
-    // Clear any previously stored session and keep password only in memory until refresh
     sessionStorage.removeItem('site_pwd');
     let currentPassword = '';
     let refreshTimer = null;
+    let lastCount = 0;
+
+    function scrollToBottom() {
+      const chat = document.getElementById('chat');
+      chat.scrollTop = chat.scrollHeight;
+      requestAnimationFrame(() => {
+        chat.scrollTop = chat.scrollHeight;
+      });
+    }
 
     function formatContent(text) {
       if (!text) return '<em>[empty]</em>';
       return text.split('\n').map(line => {
         if (line.match(/^https?:\/\/.*\.(png|jpg|jpeg|gif|webp)(\?.*)?$/i)) {
-          return `<img src="${line}" alt="attachment" />`;
+          return `<img src="${line}" alt="attachment" onload="if(window.stickBottom) scrollToBottom()" />`;
         }
         return line.replace(/</g, '&lt;').replace(/>/g, '&gt;');
       }).join('<br>');
@@ -165,8 +173,8 @@
       const chat = document.getElementById('chat');
       const errBox = document.getElementById('login-error');
 
-      if (!isLoginAttempt) {
-        status.textContent = full ? 'syncing full history (~20s)...' : 'syncing...';
+      if (!isLoginAttempt && full) {
+        status.textContent = 'syncing older history...';
       }
 
       try {
@@ -193,18 +201,25 @@
 
         if (!res.ok) {
           status.textContent = `error: ${JSON.stringify(data)}`;
-          return [];
+          return null;
         }
 
-        const messages = data.messages || [];
-        const wasAtBottom = chat.scrollHeight - chat.scrollTop <= chat.clientHeight + 100;
+        // Ensure strict chronological sort (oldest top -> newest bottom)
+        const messages = (data.messages || []).sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+        const wasAtBottom = chat.scrollHeight - chat.scrollTop <= chat.clientHeight + 120;
 
-        chat.innerHTML = messages.length
-          ? messages.map(formatMsg).join('')
-          : '<p>no messages yet.</p>';
+        // Only re-render HTML if the message count changed or this is initial load
+        if (messages.length !== lastCount || isLoginAttempt || full) {
+          window.stickBottom = isLoginAttempt || full || wasAtBottom;
+          chat.innerHTML = messages.length
+            ? messages.map(formatMsg).join('')
+            : '<p>no messages yet.</p>';
+          lastCount = messages.length;
 
-        if (full || skipSync || wasAtBottom) {
-          chat.scrollTop = chat.scrollHeight;
+          if (window.stickBottom) {
+            scrollToBottom();
+            setTimeout(scrollToBottom, 150);
+          }
         }
 
         status.textContent = `${messages.length} messages`;
@@ -216,20 +231,39 @@
       }
     }
 
+    // Repeatedly pulls older chunks until no more older messages exist in Discord
+    async function syncAllHistory() {
+      const status = document.getElementById('status');
+      let prevTotal = lastCount;
+      while (true) {
+        const msgs = await fetchMessages(true, false, false);
+        if (!msgs || msgs.length <= prevTotal) break;
+        prevTotal = msgs.length;
+        status.textContent = `synced ${prevTotal} messages, checking for older...`;
+      }
+      status.textContent = `${lastCount} messages (all synced)`;
+      scrollToBottom();
+    }
+
     async function login() {
       const input = document.getElementById('pwd-input');
       const errBox = document.getElementById('login-error');
       errBox.textContent = '...';
       currentPassword = input.value;
+      lastCount = 0;
 
       const existing = await fetchMessages(false, true, true);
       if (existing !== null) {
-        input.value = ''; // Wipe input field after unlocking
+        input.value = '';
         document.getElementById('login-screen').style.display = 'none';
         document.getElementById('app').style.display = 'flex';
+        scrollToBottom();
 
-        const needFullHistory = existing.length <= 100;
-        await fetchMessages(needFullHistory, false, false);
+        // Grab latest messages right away; if <= 100 stored, automatically pull full history
+        await fetchMessages(false, false, false);
+        if (lastCount <= 100) {
+          await syncAllHistory();
+        }
 
         if (refreshTimer) clearInterval(refreshTimer);
         refreshTimer = setInterval(() => {
