@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html>
+<body>
+  <h2>Discord Feed</h2>
+  <div id="chat"></div>
+
+  <script>
+    fetch('./messages.json')
+      .then(res => res.json())
+      .then(messages => {
+        const chat = document.getElementById('chat');
+        chat.innerHTML = messages.map(m => 
+          `<p><strong>${m.author}:</strong> ${m.content}</p>`
+        ).join('');
+      });
+  </script>
+</body>
+</html>
