@@ -2,53 +2,113 @@
 <html>
 <head>
   <meta charset="UTF-8">
-  <title>Discord Feed</title>
+  <title>Discord History</title>
+  <style>
+    body {
+      font-family: sans-serif;
+      background: #313338;
+      color: #dbdee1;
+      margin: 0;
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+    }
+    #chat {
+      flex: 1;
+      overflow-y: auto;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .msg {
+      background: #2b2d31;
+      padding: 10px 14px;
+      border-radius: 8px;
+      line-height: 1.4;
+      word-wrap: break-word;
+    }
+    .author {
+      font-weight: bold;
+      color: #ffffff;
+      margin-right: 8px;
+    }
+    .time {
+      font-size: 0.75rem;
+      color: #949ba4;
+    }
+  </style>
   <script>
-    // Loads the full Supabase script without URL truncation
     const s = document.createElement('script');
     s.src = 'https://' + 'cdn.jsdelivr.net/npm/@supabase/supabase-js@2';
     s.onload = init;
     document.head.appendChild(s);
 
+    function formatMsg(m) {
+      const date = m.created_at ? new Date(m.created_at).toLocaleString() : '';
+      return `<div class="msg">
+        <div><span class="author">${m.author}</span><span class="time">${date}</span></div>
+        <div>${m.content || '<em>[Attachment / Embed]</em>'}</div>
+      </div>`;
+    }
+
+    async function fetchAllFromSupabase(sb) {
+      let allRows = [];
+      let from = 0;
+      const pageSize = 1000;
+
+      while (true) {
+        const { data, error } = await sb
+          .from('discord_messages')
+          .select('*')
+          .order('created_at', { ascending: true })
+          .range(from, from + pageSize - 1);
+
+        if (error) throw error;
+        allRows = allRows.concat(data);
+        if (data.length < pageSize) break;
+        from += pageSize;
+      }
+      return allRows;
+    }
+
     async function init() {
       const SUPABASE_URL = 'https://' + 'nvcwzembcpecovrkbkin.supabase.co';
       const SUPABASE_ANON_KEY = 'sb_publishable_oxEM-kQsnPwH4ySuBbleCw_MNU1L2gK';
       const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-
-      // 1. Trigger Edge Function to sync latest Discord messages
-      const syncRes = await fetch(`${SUPABASE_URL}/functions/v1/sync-discord`, {
-        headers: { Authorization: `Bearer ${SUPABASE_ANON_KEY}` }
-      });
-      const syncData = await syncRes.json();
-      console.log('Sync result:', syncData);
-
-      // 2. Load messages from Supabase
-      const { data, error } = await sb
-        .from('discord_messages')
-        .select('*')
-        .order('created_at', { ascending: true });
-
       const chat = document.getElementById('chat');
-      if (error) {
-        chat.innerHTML = `<p style="color:red;">Supabase Error: ${error.message}</p>`;
-        return;
+
+      try {
+        // 1. Sync latest history from Discord
+        const syncRes = await fetch(`${SUPABASE_URL}/functions/v1/sync-discord`, {
+          headers: { Authorization: `Bearer ${SUPABASE_ANON_KEY}` }
+        });
+        const syncData = await syncRes.json();
+
+        // 2. Load entire stored history from Supabase
+        const messages = await fetchAllFromSupabase(sb);
+
+        if (!messages.length) {
+          chat.innerHTML = `<p>No messages found yet. (Sync response: ${JSON.stringify(syncData)})</p>`;
+        } else {
+          chat.innerHTML = messages.map(formatMsg).join('');
+          chat.scrollTop = chat.scrollHeight;
+        }
+
+        // 3. Listen for new messages in real time
+        sb.channel('public:discord_messages')
+          .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'discord_messages' }, payload => {
+            chat.innerHTML += formatMsg(payload.new);
+            chat.scrollTop = chat.scrollHeight;
+          })
+          .subscribe();
+      } catch (err) {
+        chat.innerHTML = `<p style="color:#ff6b6b;">Error: ${err.message}</p>`;
       }
-
-      chat.innerHTML = (data || []).length
-        ? data.map(m => `<p><strong>${m.author}:</strong> ${m.content}</p>`).join('')
-        : `<p>No messages found yet. (Sync response: ${JSON.stringify(syncData)})</p>`;
-
-      // 3. Listen for new messages in real time
-      sb.channel('public:discord_messages')
-        .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'discord_messages' }, payload => {
-          const m = payload.new;
-          chat.innerHTML += `<p><strong>${m.author}:</strong> ${m.content}</p>`;
-        })
-        .subscribe();
     }
   </script>
 </head>
 <body>
-  <div id="chat">Loading messages...</div>
+  <div id="chat">Loading message history...</div>
 </body>
 </html>
